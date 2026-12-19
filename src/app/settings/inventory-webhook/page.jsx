@@ -176,6 +176,10 @@ const MODE_OPTIONS = [
 export default function InventoryWebhookSettingsPage() {
   const [schema, setSchema] = useState([]);
   const [defaults, setDefaults] = useState({});
+  const [itemsParam, setItemsParam] = useState('items');
+  const [savedItemsParam, setSavedItemsParam] = useState('items');
+  const [maxBatchSize, setMaxBatchSize] = useState(500);
+  const [previewFormat, setPreviewFormat] = useState('batch'); // 'single' | 'array' | 'batch'
   const [fields, setFields] = useState({});
   const [savedFields, setSavedFields] = useState({});
   const [viewFilter, setViewFilter] = useState('all'); // 'all' | 'active'
@@ -195,6 +199,10 @@ export default function InventoryWebhookSettingsPage() {
       if (res.success && res.data) {
         setSchema(Array.isArray(res.data.schema) ? res.data.schema : []);
         setDefaults(res.data.defaults || {});
+        const loadedItemsParam = res.data.items_param || 'items';
+        setItemsParam(loadedItemsParam);
+        setSavedItemsParam(loadedItemsParam);
+        if (res.data.max_batch_size) setMaxBatchSize(res.data.max_batch_size);
         const loadedFields = res.data.fields || {};
         setFields(loadedFields);
         setSavedFields(loadedFields);
@@ -275,6 +283,7 @@ export default function InventoryWebhookSettingsPage() {
     const fieldErrors = {};
     const paramOwners = new Map();
     const duplicateParams = [];
+    const itemsParamError = validateParamName(itemsParam, 'Batch items array');
 
     for (const def of schema) {
       const entry = fields[def.key];
@@ -300,30 +309,54 @@ export default function InventoryWebhookSettingsPage() {
     }
 
     return {
+      itemsParamError,
       fieldErrors,
       duplicateParams,
-      hasError: Object.keys(fieldErrors).length > 0 || duplicateParams.length > 0,
+      hasError:
+        Boolean(itemsParamError) ||
+        Object.keys(fieldErrors).length > 0 ||
+        duplicateParams.length > 0,
     };
-  }, [schema, fields]);
+  }, [schema, fields, itemsParam]);
 
   const isDirty = useMemo(() => {
+    if (String(itemsParam).trim() !== String(savedItemsParam).trim()) return true;
     return schema.some((def) => {
       const cur = fields[def.key];
       const saved = savedFields[def.key];
       if (!cur || !saved) return false;
       return String(cur.param).trim() !== String(saved.param).trim() || cur.mode !== saved.mode;
     });
-  }, [schema, fields, savedFields]);
+  }, [schema, fields, savedFields, itemsParam, savedItemsParam]);
 
   const samplePayload = useMemo(() => {
-    const obj = {};
-    for (const def of schema) {
-      const entry = fields[def.key];
-      if (!entry || entry.mode === 'ignore') continue;
-      setNestedSample(obj, entry.param || def.defaultParam, def.sample);
+    const buildItem = (skuSample, invDelta = 0) => {
+      const obj = {};
+      for (const def of schema) {
+        const entry = fields[def.key];
+        if (!entry || entry.mode === 'ignore') continue;
+        let val = def.sample;
+        if (def.key === 'sku') val = skuSample;
+        else if (def.key === 'stock_qty' && typeof val === 'number') val = Math.max(0, val + invDelta);
+        setNestedSample(obj, entry.param || def.defaultParam, val);
+      }
+      return obj;
+    };
+
+    const item1 = buildItem('PRD-1001', 0);
+    if (previewFormat === 'single') {
+      return JSON.stringify(item1, null, 2);
     }
-    return JSON.stringify(obj, null, 2);
-  }, [schema, fields]);
+
+    const item2 = buildItem('PRD-1002', -10);
+    if (previewFormat === 'array') {
+      return JSON.stringify([item1, item2], null, 2);
+    }
+
+    const wrapped = {};
+    setNestedSample(wrapped, itemsParam || 'items', [item1, item2]);
+    return JSON.stringify(wrapped, null, 2);
+  }, [schema, fields, itemsParam, previewFormat]);
 
   const curlSnippet = useMemo(() => {
     let singleLine = '{}';
@@ -336,7 +369,8 @@ export default function InventoryWebhookSettingsPage() {
   const handleSave = async (e) => {
     e.preventDefault();
     if (validationState.hasError) {
-      const firstErr = Object.values(validationState.fieldErrors)[0];
+      const firstErr =
+        validationState.itemsParamError || Object.values(validationState.fieldErrors)[0];
       toast.error(firstErr || 'Please fix validation errors before saving.');
       return;
     }
@@ -352,8 +386,14 @@ export default function InventoryWebhookSettingsPage() {
         };
       }
 
-      const res = await adminApi.put('/admin/webhooks/inventory', { fields: payloadFields });
+      const res = await adminApi.put('/admin/webhooks/inventory', {
+        items_param: String(itemsParam).trim(),
+        fields: payloadFields,
+      });
       if (res.success && res.data?.fields) {
+        const nextItemsParam = res.data.items_param || String(itemsParam).trim();
+        setItemsParam(nextItemsParam);
+        setSavedItemsParam(nextItemsParam);
         setFields(res.data.fields);
         setSavedFields(res.data.fields);
         toast.success('Webhook field configuration saved!');
@@ -376,6 +416,7 @@ export default function InventoryWebhookSettingsPage() {
         ? { param: d.param, mode: d.mode }
         : { param: def.defaultParam, mode: def.defaultMode };
     }
+    setItemsParam('items');
     setFields(next);
     toast('Reset to default field mappings. Click Save Configuration to apply.', {
       icon: '🔄',
@@ -489,6 +530,41 @@ export default function InventoryWebhookSettingsPage() {
                 Active ({counts.match + counts.update})
               </button>
             </div>
+          </div>
+        </div>
+
+        {/* Batch Wrapper Key */}
+        <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/70 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+          <div className="lg:col-span-7">
+            <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+              Multiple SKUs / Batch Array Parameter
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Accepts a <strong>single JSON object</strong>, a <strong>top-level JSON array</strong>,
+              or a <strong>wrapped array</strong> under the key below (up to {maxBatchSize} items
+              per request). Each SKU is validated and updated independently.
+            </p>
+          </div>
+          <div className="lg:col-span-5">
+            <label className="block">
+              <span className="sr-only">Batch items array JSON parameter name</span>
+              <input
+                type="text"
+                value={itemsParam}
+                onChange={(e) => setItemsParam(e.target.value)}
+                placeholder="items"
+                className={`w-full rounded-lg border px-3 py-2 text-xs sm:text-sm font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 ${
+                  validationState.itemsParamError
+                    ? 'border-rose-400 focus:ring-rose-200'
+                    : 'border-slate-300 focus:border-sky-500 focus:ring-sky-100'
+                }`}
+              />
+            </label>
+            {validationState.itemsParamError && (
+              <span className="mt-1 block text-[11px] text-rose-600">
+                {validationState.itemsParamError}
+              </span>
+            )}
           </div>
         </div>
 
@@ -607,6 +683,13 @@ export default function InventoryWebhookSettingsPage() {
             <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" aria-hidden="true" />
             <ul className="space-y-1 list-disc list-inside">
               <li>
+                <strong>Multiple SKUs</strong> in one POST (top-level array or under{' '}
+                <code className="font-mono">{itemsParam || 'items'}</code>) are processed
+                independently: valid items update even if another SKU fails. Mixed outcomes return{' '}
+                <code className="font-mono">207 Multi-Status</code> with per-item{' '}
+                <code className="font-mono">results</code> and <code className="font-mono">summary</code>.
+              </li>
+              <li>
                 <strong>SKU</strong> is always required and matched against{' '}
                 <code className="font-mono">products</code> first, then{' '}
                 <code className="font-mono">product_variants</code>. Unknown SKUs return{' '}
@@ -673,12 +756,34 @@ export default function InventoryWebhookSettingsPage() {
       {/* Live Payload & cURL Preview */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="bg-slate-950 border border-slate-800 rounded-2xl overflow-hidden shadow-sm">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-slate-800">
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
               <Code2 className="w-4 h-4 text-sky-400" aria-hidden="true" />
-              <span>Expected JSON Payload (Active Fields)</span>
+              <span>Expected JSON Payload</span>
             </div>
-            <CopyButton text={samplePayload} label="Copy JSON" variant="dark" />
+            <div className="flex items-center gap-2">
+              <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-[11px]">
+                {[
+                  { key: 'batch', label: 'Batch' },
+                  { key: 'array', label: 'Array' },
+                  { key: 'single', label: 'Single' },
+                ].map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setPreviewFormat(opt.key)}
+                    className={`px-2 py-0.5 rounded font-semibold transition-colors ${
+                      previewFormat === opt.key
+                        ? 'bg-sky-600 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <CopyButton text={samplePayload} label="Copy JSON" variant="dark" />
+            </div>
           </div>
           <pre
             tabIndex={0}
