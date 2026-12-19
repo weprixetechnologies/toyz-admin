@@ -90,6 +90,7 @@ const NAV_SECTIONS = [
     title: 'Operations & Settings',
     items: [
       { label: 'Store Defaults', href: '/settings/store', icon: Store },
+      { label: 'Inventory Webhook', href: '/settings/inventory-webhook', icon: Radio },
       { label: 'Payment Gateways', href: '/payments/gateways', icon: CreditCard },
       { label: 'Shipping Presets', href: '/shipping/presets', icon: Truck },
       { label: 'Shipping Settings', href: '/shipping/settings', icon: Compass },
