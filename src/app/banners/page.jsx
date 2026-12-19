@@ -94,7 +94,15 @@ export default function BannersPage() {
         });
 
         if (uploadRes.ok) {
-          setFormData(prev => ({ ...prev, image_url: fileUrl }));
+          const uploadData = await uploadRes.json().catch(() => null);
+          const finalUrl = uploadData?.data?.fileUrl || fileUrl;
+          setFormData(prev => ({ ...prev, image_url: finalUrl }));
+          if (uploadData?.data?.compressed) {
+            const savings = uploadData.data.savingsPercent;
+            toast.success(`Banner uploaded with AVIF compression (${savings > 0 ? `${savings}% smaller` : 'optimized'})!`);
+          } else {
+            toast.success('Banner uploaded successfully!');
+          }
         } else {
           throw new Error('Failed to PUT file to storage');
         }
@@ -309,13 +317,13 @@ export default function BannersPage() {
                   {uploading ? (
                     <div className="text-sm font-semibold text-sky-600 flex flex-col items-center gap-2">
                       <span className="w-6 h-6 border-2 border-sky-600 border-t-transparent rounded-full animate-spin"></span>
-                      Uploading to BunnyCDN...
+                      Compressing to AVIF & Uploading to CDN...
                     </div>
                   ) : (
                     <div className="text-center">
                       <UploadCloud size={32} className="mx-auto text-gray-400 mb-2" />
                       <p className="text-sm font-bold text-gray-700">DRAG OR DROP OR CLICK TO SELECT IMAGE</p>
-                      <p className="text-xs text-gray-500 mt-1">Supports JPG, PNG, WEBP</p>
+                      <p className="text-xs text-gray-500 mt-1">Supports JPG, PNG, WEBP — automatically optimized with AVIF compression</p>
                     </div>
                   )}
                 </div>
@@ -325,6 +333,11 @@ export default function BannersPage() {
                 </div>
                 {formData.image_url && <div className="mt-3 relative inline-block">
                   <img src={formData.image_url} alt="preview" className="h-32 object-contain bg-white rounded-lg border p-1 shadow-sm" />
+                  {formData.image_url.includes('.avif') && (
+                    <span className="absolute bottom-2 right-2 bg-emerald-600 text-white text-[10px] font-bold px-2 py-0.5 rounded shadow">
+                      AVIF OPTIMIZED
+                    </span>
+                  )}
                 </div>}
               </div>
 

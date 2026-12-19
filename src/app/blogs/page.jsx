@@ -180,9 +180,14 @@ export default function BlogsAdminPage() {
         });
 
         if (uploadRes.ok) {
-          const finalUrl = res.data.fileUrl || res.data.uploadUrl;
+          const uploadData = await uploadRes.json().catch(() => null);
+          const finalUrl = uploadData?.data?.fileUrl || res.data.fileUrl || res.data.uploadUrl;
           setFormData(prev => ({ ...prev, featured_image: finalUrl }));
-          toast.success('Cover image uploaded successfully!');
+          if (uploadData?.data?.compressed) {
+            toast.success(`Cover image optimized to AVIF (${uploadData.data.savingsPercent}% smaller)!`);
+          } else {
+            toast.success('Cover image uploaded successfully!');
+          }
         } else {
           toast.error('Storage upload failed');
         }

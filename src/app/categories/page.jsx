@@ -46,8 +46,12 @@ export default function CategoriesPage() {
     const res = await adminApi.post(`/storage/upload?key=${encodeURIComponent(`categories/${filename}`)}&contentType=${encodeURIComponent(file.type)}`, {});
     if (res.success && res.data?.uploadUrl) {
       const fullUploadUrl = res.data.uploadUrl.startsWith('http') ? res.data.uploadUrl : adminApi.baseURL.replace('/api/v1', '') + res.data.uploadUrl;
-      await fetch(fullUploadUrl, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file });
-      return res.data.fileUrl || res.data.uploadUrl;
+      const uploadRes = await fetch(fullUploadUrl, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file });
+      const uploadData = await uploadRes.json().catch(() => null);
+      if (uploadData?.data?.compressed) {
+        toast.success(`Image optimized to AVIF (${uploadData.data.savingsPercent}% smaller)!`);
+      }
+      return uploadData?.data?.fileUrl || res.data.fileUrl || res.data.uploadUrl;
     }
     throw new Error('Upload failed');
   };

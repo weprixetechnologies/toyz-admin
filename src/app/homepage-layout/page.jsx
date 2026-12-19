@@ -127,9 +127,11 @@ export default function HomepageSectionManager() {
       
       const uploadRes = await fetch(fullUploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': file.type } });
       if (!uploadRes.ok) throw new Error("Upload to storage failed");
+      const uploadData = await uploadRes.json().catch(() => null);
+      const finalUrl = uploadData?.data?.fileUrl || fileUrl;
       
       const newCols = [...configData];
-      newCols[index].image_url = fileUrl;
+      newCols[index].image_url = finalUrl;
       newCols[index].aspect_ratio = ratio;
       setConfigData(newCols);
     } catch (err) {

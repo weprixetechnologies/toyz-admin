@@ -182,8 +182,13 @@ function VariantsTab({ variants, setVariants }) {
       const res = await adminApi.post(`/storage/upload?key=${encodeURIComponent(`products/variants/${filename}`)}&contentType=${encodeURIComponent(file.type)}`, {});
       if (res.success && res.data?.uploadUrl) {
         const fullUploadUrl = res.data.uploadUrl.startsWith('http') ? res.data.uploadUrl : adminApi.baseURL.replace('/api/v1', '') + res.data.uploadUrl;
-        await fetch(fullUploadUrl, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file });
-        updateVariant(key, 'image', res.data.fileUrl || res.data.uploadUrl);
+        const uploadRes = await fetch(fullUploadUrl, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file });
+        const uploadData = await uploadRes.json().catch(() => null);
+        const finalUrl = uploadData?.data?.fileUrl || res.data.fileUrl || res.data.uploadUrl;
+        updateVariant(key, 'image', finalUrl);
+        if (uploadData?.data?.compressed) {
+          toast.success(`Variant image optimized to AVIF (${uploadData.data.savingsPercent}% smaller)!`);
+        }
       }
     } catch (e) {
       console.error('Upload failed', e);
@@ -589,12 +594,16 @@ function ImagesTab({ images, setImages, productId }) {
       const res = await adminApi.post(`/storage/upload?key=${encodeURIComponent(`products/gallery/${filename}`)}&contentType=${encodeURIComponent(file.type)}`, {});
       if (res.success && res.data?.uploadUrl) {
         const fullUploadUrl = res.data.uploadUrl.startsWith('http') ? res.data.uploadUrl : adminApi.baseURL.replace('/api/v1', '') + res.data.uploadUrl;
-        await fetch(fullUploadUrl, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file });
+        const uploadRes = await fetch(fullUploadUrl, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file });
+        const uploadData = await uploadRes.json().catch(() => null);
         
-        const finalUrl = res.data.fileUrl || res.data.uploadUrl;
+        const finalUrl = uploadData?.data?.fileUrl || res.data.fileUrl || res.data.uploadUrl;
         const addRes = await adminApi.post(`/products/${productId}/images`, { url: finalUrl, is_primary: images.length === 0, sort_order: images.length });
         if (addRes.success) {
            setImages(prev => [...prev, { id: addRes.data.id, url: finalUrl, is_primary: prev.length === 0, sort_order: prev.length }]);
+           if (uploadData?.data?.compressed) {
+             toast.success(`Gallery image optimized to AVIF (${uploadData.data.savingsPercent}% smaller)!`);
+           }
         }
       }
     } catch (err) {
