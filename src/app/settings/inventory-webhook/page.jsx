@@ -329,34 +329,60 @@ export default function InventoryWebhookSettingsPage() {
     });
   }, [schema, fields, savedFields, itemsParam, savedItemsParam]);
 
-  const samplePayload = useMemo(() => {
-    const buildItem = (skuSample, invDelta = 0) => {
-      const obj = {};
-      for (const def of schema) {
+  const activeFieldList = useMemo(() => {
+    return schema
+      .filter((def) => {
         const entry = fields[def.key];
-        if (!entry || entry.mode === 'ignore') continue;
-        let val = def.sample;
-        if (def.key === 'sku') val = skuSample;
-        else if (def.key === 'stock_qty' && typeof val === 'number') val = Math.max(0, val + invDelta);
-        setNestedSample(obj, entry.param || def.defaultParam, val);
+        return entry && entry.mode !== 'ignore';
+      })
+      .map((def) => ({
+        key: def.key,
+        label: def.label,
+        param: String(fields[def.key]?.param || def.defaultParam).trim() || def.defaultParam,
+        mode: def.lockedMode || fields[def.key]?.mode || def.defaultMode,
+        type: def.type,
+        sample: def.sample,
+      }));
+  }, [schema, fields]);
+
+  const effectiveItemsParam = useMemo(() => {
+    const cleaned = String(itemsParam ?? '')
+      .trim()
+      .split('.')
+      .filter((seg) => seg && !FORBIDDEN_SEGMENTS.has(seg))
+      .join('.');
+    return cleaned || 'items';
+  }, [itemsParam]);
+
+  const samplePayload = useMemo(() => {
+    const buildItem = (skuSample, nameSample, invDelta = 0) => {
+      const obj = {};
+      for (const field of activeFieldList) {
+        let val = field.sample;
+        if (field.key === 'sku') val = skuSample;
+        else if (field.key === 'name') val = nameSample;
+        else if (field.key === 'stock_qty' && typeof val === 'number') {
+          val = Math.max(0, val + invDelta);
+        }
+        setNestedSample(obj, field.param, val);
       }
       return obj;
     };
 
-    const item1 = buildItem('PRD-1001', 0);
+    const item1 = buildItem('PRD-1001', 'Sample RC Car', 0);
     if (previewFormat === 'single') {
       return JSON.stringify(item1, null, 2);
     }
 
-    const item2 = buildItem('PRD-1002', -10);
+    const item2 = buildItem('PRD-1002', 'Sample Action Figure', -10);
     if (previewFormat === 'array') {
       return JSON.stringify([item1, item2], null, 2);
     }
 
     const wrapped = {};
-    setNestedSample(wrapped, itemsParam || 'items', [item1, item2]);
+    setNestedSample(wrapped, effectiveItemsParam, [item1, item2]);
     return JSON.stringify(wrapped, null, 2);
-  }, [schema, fields, itemsParam, previewFormat]);
+  }, [activeFieldList, effectiveItemsParam, previewFormat]);
 
   const curlSnippet = useMemo(() => {
     let singleLine = '{}';
@@ -755,16 +781,25 @@ export default function InventoryWebhookSettingsPage() {
 
       {/* Live Payload & cURL Preview */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <section className="bg-slate-950 border border-slate-800 rounded-2xl overflow-hidden shadow-sm">
+        <section className="bg-slate-950 border border-slate-800 rounded-2xl overflow-hidden shadow-sm flex flex-col">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-slate-800">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-              <Code2 className="w-4 h-4 text-sky-400" aria-hidden="true" />
-              <span>Expected JSON Payload</span>
+            <div>
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                <Code2 className="w-4 h-4 text-sky-400" aria-hidden="true" />
+                <span>Expected JSON Payload (Active Fields)</span>
+              </div>
+              <p className="text-[11px] text-slate-400 font-mono mt-0.5">
+                {previewFormat === 'batch'
+                  ? `{ "${effectiveItemsParam}": [ { ... }, { ... } ] }`
+                  : previewFormat === 'array'
+                  ? `[ { ... }, { ... } ]`
+                  : `{ ... }`}
+              </p>
             </div>
             <div className="flex items-center gap-2">
               <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-[11px]">
                 {[
-                  { key: 'batch', label: 'Batch' },
+                  { key: 'batch', label: 'Wrapped Array' },
                   { key: 'array', label: 'Array' },
                   { key: 'single', label: 'Single' },
                 ].map((opt) => (
@@ -787,23 +822,47 @@ export default function InventoryWebhookSettingsPage() {
           </div>
           <pre
             tabIndex={0}
-            className="p-4 text-xs leading-relaxed font-mono text-emerald-300 overflow-auto max-h-80"
+            className="p-4 text-xs leading-relaxed font-mono text-emerald-300 overflow-auto max-h-96 flex-1"
           >
             <code>{samplePayload}</code>
           </pre>
+          {activeFieldList.length > 0 && (
+            <div className="px-4 py-2.5 border-t border-slate-800 bg-slate-900/70 flex flex-wrap items-center gap-1.5 text-[11px]">
+              {activeFieldList.map((field) => (
+                <span
+                  key={field.key}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono border ${
+                    field.mode === 'update'
+                      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                      : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                  }`}
+                >
+                  <span>{field.param}</span>
+                  <span className="opacity-70">
+                    ({field.key === 'sku' ? 'primary match' : field.mode})
+                  </span>
+                </span>
+              ))}
+            </div>
+          )}
         </section>
 
-        <section className="bg-slate-950 border border-slate-800 rounded-2xl overflow-hidden shadow-sm">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-              <Code2 className="w-4 h-4 text-amber-400" aria-hidden="true" />
-              <span>Sample cURL Request</span>
+        <section className="bg-slate-950 border border-slate-800 rounded-2xl overflow-hidden shadow-sm flex flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-slate-800">
+            <div>
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                <Code2 className="w-4 h-4 text-amber-400" aria-hidden="true" />
+                <span>Sample cURL Request</span>
+              </div>
+              <p className="text-[11px] text-slate-400 font-mono mt-0.5">
+                Matches selected format: {previewFormat === 'batch' ? 'Wrapped Array' : previewFormat === 'array' ? 'Top-Level Array' : 'Single Object'}
+              </p>
             </div>
             <CopyButton text={curlSnippet} label="Copy cURL" variant="dark" />
           </div>
           <pre
             tabIndex={0}
-            className="p-4 text-xs leading-relaxed font-mono text-slate-200 overflow-auto max-h-80"
+            className="p-4 text-xs leading-relaxed font-mono text-slate-200 overflow-auto max-h-96 flex-1"
           >
             <code>{curlSnippet}</code>
           </pre>
