@@ -15,26 +15,24 @@ import {
   Code2,
   History,
   Info,
+  Lock,
+  ShieldCheck,
+  PencilLine,
+  EyeOff,
 } from 'lucide-react';
-
-const DEFAULT_CONFIG = {
-  sku_param: 'sku',
-  product_name_param: 'product_name',
-  inventory_param: 'inventory',
-};
 
 const PARAM_NAME_REGEX = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
 const FORBIDDEN_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function validateParamName(value, label) {
   const trimmed = String(value ?? '').trim();
-  if (!trimmed) return `${label} is required.`;
-  if (trimmed.length > 64) return `${label} must be 64 characters or fewer.`;
+  if (!trimmed) return `${label} parameter name is required.`;
+  if (trimmed.length > 64) return `${label} parameter name must be 64 characters or fewer.`;
   if (!PARAM_NAME_REGEX.test(trimmed)) {
-    return `${label} may only contain letters, numbers, underscores, hyphens, and dot-separated segments.`;
+    return 'Use letters, numbers, "_", "-", or dot-separated segments.';
   }
   if (trimmed.split('.').some((seg) => FORBIDDEN_SEGMENTS.has(seg))) {
-    return `${label} contains a reserved segment name.`;
+    return 'Reserved segment name is not allowed.';
   }
   return null;
 }
@@ -154,9 +152,34 @@ function CopyButton({ text, label = 'Copy', variant = 'secondary' }) {
   );
 }
 
+const MODE_OPTIONS = [
+  {
+    value: 'ignore',
+    label: 'Ignore',
+    icon: EyeOff,
+    activeClass: 'bg-slate-200 text-slate-900 border-slate-300',
+  },
+  {
+    value: 'match',
+    label: 'Match Only',
+    icon: ShieldCheck,
+    activeClass: 'bg-amber-100 text-amber-900 border-amber-300',
+  },
+  {
+    value: 'update',
+    label: 'Update',
+    icon: PencilLine,
+    activeClass: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+  },
+];
+
 export default function InventoryWebhookSettingsPage() {
-  const [config, setConfig] = useState(DEFAULT_CONFIG);
-  const [savedConfig, setSavedConfig] = useState(DEFAULT_CONFIG);
+  const [schema, setSchema] = useState([]);
+  const [defaults, setDefaults] = useState({});
+  const [fields, setFields] = useState({});
+  const [savedFields, setSavedFields] = useState({});
+  const [viewFilter, setViewFilter] = useState('all'); // 'all' | 'active'
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -170,13 +193,11 @@ export default function InventoryWebhookSettingsPage() {
     try {
       const res = await adminApi.get('/admin/webhooks/inventory', {}, { skipCache: true });
       if (res.success && res.data) {
-        const next = {
-          sku_param: res.data.sku_param || DEFAULT_CONFIG.sku_param,
-          product_name_param: res.data.product_name_param || DEFAULT_CONFIG.product_name_param,
-          inventory_param: res.data.inventory_param || DEFAULT_CONFIG.inventory_param,
-        };
-        setConfig(next);
-        setSavedConfig(next);
+        setSchema(Array.isArray(res.data.schema) ? res.data.schema : []);
+        setDefaults(res.data.defaults || {});
+        const loadedFields = res.data.fields || {};
+        setFields(loadedFields);
+        setSavedFields(loadedFields);
       } else {
         toast.error(res.message || 'Failed to load webhook configuration');
       }
@@ -199,7 +220,7 @@ export default function InventoryWebhookSettingsPage() {
         setLogs(res.data.logs);
       }
     } catch (_) {
-      // Non-blocking: logs table stays empty if fetch fails
+      // Non-blocking
     } finally {
       setLogsLoading(false);
     }
@@ -210,81 +231,132 @@ export default function InventoryWebhookSettingsPage() {
     loadLogs();
   }, [loadConfig, loadLogs]);
 
-  const validationErrors = useMemo(() => {
-    const errors = {
-      sku_param: validateParamName(config.sku_param, 'SKU parameter name'),
-      product_name_param: validateParamName(config.product_name_param, 'Product Name parameter name'),
-      inventory_param: validateParamName(config.inventory_param, 'Inventory parameter name'),
-      duplicate: null,
-    };
+  const updateField = (key, patch) => {
+    setFields((prev) => ({
+      ...prev,
+      [key]: {
+        ...prev[key],
+        ...patch,
+      },
+    }));
+  };
 
-    const s = config.sku_param.trim();
-    const n = config.product_name_param.trim();
-    const i = config.inventory_param.trim();
-    if (s && n && i && new Set([s, n, i]).size !== 3) {
-      errors.duplicate = 'All three parameter names must be distinct.';
+  // Group schema entries preserving backend order
+  const groupedSchema = useMemo(() => {
+    const groups = [];
+    const map = new Map();
+    for (const def of schema) {
+      const mode = fields[def.key]?.mode || def.defaultMode;
+      if (viewFilter === 'active' && mode === 'ignore') continue;
+      if (!map.has(def.group)) {
+        const bucket = { name: def.group, items: [] };
+        map.set(def.group, bucket);
+        groups.push(bucket);
+      }
+      map.get(def.group).items.push(def);
     }
-    return errors;
-  }, [config]);
+    return groups;
+  }, [schema, fields, viewFilter]);
 
-  const hasValidationError = Boolean(
-    validationErrors.sku_param ||
-      validationErrors.product_name_param ||
-      validationErrors.inventory_param ||
-      validationErrors.duplicate
-  );
+  const counts = useMemo(() => {
+    let match = 0;
+    let update = 0;
+    let ignore = 0;
+    for (const def of schema) {
+      const mode = fields[def.key]?.mode || def.defaultMode;
+      if (mode === 'match') match += 1;
+      else if (mode === 'update') update += 1;
+      else ignore += 1;
+    }
+    return { match, update, ignore };
+  }, [schema, fields]);
 
-  const isDirty =
-    config.sku_param.trim() !== savedConfig.sku_param ||
-    config.product_name_param.trim() !== savedConfig.product_name_param ||
-    config.inventory_param.trim() !== savedConfig.inventory_param;
+  const validationState = useMemo(() => {
+    const fieldErrors = {};
+    const paramOwners = new Map();
+    const duplicateParams = [];
+
+    for (const def of schema) {
+      const entry = fields[def.key];
+      if (!entry) continue;
+      const err = validateParamName(entry.param, def.label);
+      if (err) {
+        fieldErrors[def.key] = err;
+      }
+      if (entry.mode !== 'ignore') {
+        const trimmed = String(entry.param ?? '').trim();
+        if (trimmed) {
+          if (paramOwners.has(trimmed)) {
+            duplicateParams.push({
+              param: trimmed,
+              fields: [paramOwners.get(trimmed), def.label],
+            });
+            fieldErrors[def.key] = `Duplicate active parameter name '${trimmed}'.`;
+          } else {
+            paramOwners.set(trimmed, def.label);
+          }
+        }
+      }
+    }
+
+    return {
+      fieldErrors,
+      duplicateParams,
+      hasError: Object.keys(fieldErrors).length > 0 || duplicateParams.length > 0,
+    };
+  }, [schema, fields]);
+
+  const isDirty = useMemo(() => {
+    return schema.some((def) => {
+      const cur = fields[def.key];
+      const saved = savedFields[def.key];
+      if (!cur || !saved) return false;
+      return String(cur.param).trim() !== String(saved.param).trim() || cur.mode !== saved.mode;
+    });
+  }, [schema, fields, savedFields]);
 
   const samplePayload = useMemo(() => {
     const obj = {};
-    setNestedSample(obj, config.sku_param || DEFAULT_CONFIG.sku_param, 'PRD-1001');
-    setNestedSample(
-      obj,
-      config.product_name_param || DEFAULT_CONFIG.product_name_param,
-      'Sample RC Car'
-    );
-    setNestedSample(obj, config.inventory_param || DEFAULT_CONFIG.inventory_param, 25);
+    for (const def of schema) {
+      const entry = fields[def.key];
+      if (!entry || entry.mode === 'ignore') continue;
+      setNestedSample(obj, entry.param || def.defaultParam, def.sample);
+    }
     return JSON.stringify(obj, null, 2);
-  }, [config]);
+  }, [schema, fields]);
 
   const curlSnippet = useMemo(() => {
-    const singleLine = JSON.stringify(JSON.parse(samplePayload));
+    let singleLine = '{}';
+    try {
+      singleLine = JSON.stringify(JSON.parse(samplePayload));
+    } catch (_) {}
     return `curl -X POST "${webhookUrl}" \\\n  -H "Content-Type: application/json" \\\n  -d '${singleLine}'`;
   }, [samplePayload, webhookUrl]);
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (hasValidationError) {
-      toast.error(
-        validationErrors.duplicate ||
-          validationErrors.sku_param ||
-          validationErrors.product_name_param ||
-          validationErrors.inventory_param
-      );
+    if (validationState.hasError) {
+      const firstErr = Object.values(validationState.fieldErrors)[0];
+      toast.error(firstErr || 'Please fix validation errors before saving.');
       return;
     }
 
     setSaving(true);
     try {
-      const payload = {
-        sku_param: config.sku_param.trim(),
-        product_name_param: config.product_name_param.trim(),
-        inventory_param: config.inventory_param.trim(),
-      };
-      const res = await adminApi.put('/admin/webhooks/inventory', payload);
-      if (res.success) {
-        const updated = {
-          sku_param: res.data?.sku_param || payload.sku_param,
-          product_name_param: res.data?.product_name_param || payload.product_name_param,
-          inventory_param: res.data?.inventory_param || payload.inventory_param,
+      const payloadFields = {};
+      for (const def of schema) {
+        const entry = fields[def.key] || { param: def.defaultParam, mode: def.defaultMode };
+        payloadFields[def.key] = {
+          param: String(entry.param).trim(),
+          mode: def.lockedMode ? def.lockedMode : entry.mode,
         };
-        setConfig(updated);
-        setSavedConfig(updated);
-        toast.success('Webhook parameter names updated successfully!');
+      }
+
+      const res = await adminApi.put('/admin/webhooks/inventory', { fields: payloadFields });
+      if (res.success && res.data?.fields) {
+        setFields(res.data.fields);
+        setSavedFields(res.data.fields);
+        toast.success('Webhook field configuration saved!');
       } else {
         toast.error(res.message || 'Failed to save webhook configuration');
       }
@@ -296,23 +368,31 @@ export default function InventoryWebhookSettingsPage() {
   };
 
   const handleResetDefaults = () => {
-    setConfig({ ...DEFAULT_CONFIG });
-    toast('Reset to default parameter names. Click Save Configuration to apply.', {
+    if (!defaults || Object.keys(defaults).length === 0) return;
+    const next = {};
+    for (const def of schema) {
+      const d = defaults[def.key];
+      next[def.key] = d
+        ? { param: d.param, mode: d.mode }
+        : { param: def.defaultParam, mode: def.defaultMode };
+    }
+    setFields(next);
+    toast('Reset to default field mappings. Click Save Configuration to apply.', {
       icon: '🔄',
     });
   };
 
   if (loading) {
     return (
-      <div className="max-w-5xl mx-auto py-16 flex flex-col items-center justify-center gap-3 text-slate-500 text-sm">
+      <div className="max-w-6xl mx-auto py-16 flex flex-col items-center justify-center gap-3 text-slate-500 text-sm">
         <RefreshCw className="w-6 h-6 motion-safe:animate-spin text-sky-600" aria-hidden="true" />
-        <span>Loading inventory webhook configuration...</span>
+        <span>Loading webhook configuration...</span>
       </div>
     );
   }
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 pb-12">
+    <div className="max-w-6xl mx-auto space-y-6 pb-12">
       {/* Header */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="flex items-start gap-3.5">
@@ -321,11 +401,12 @@ export default function InventoryWebhookSettingsPage() {
           </div>
           <div>
             <h1 className="text-xl font-extrabold text-slate-900">
-              Inventory Webhook API
+              Product &amp; Inventory Webhook API
             </h1>
             <p className="text-sm text-slate-500 mt-0.5">
-              Configure the incoming JSON parameter names used by the outward inventory webhook.
-              If the posted SKU exists, its stock quantity is updated directly.
+              Choose which incoming JSON fields are matched only, allowed to update (including
+              pricing, inventory, tax, dimensions, and flags), or ignored. Primary matching is
+              always by <strong>SKU</strong>.
             </p>
           </div>
         </div>
@@ -339,7 +420,7 @@ export default function InventoryWebhookSettingsPage() {
 
       {/* Webhook Endpoint URL */}
       <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
             Webhook Endpoint
           </h2>
@@ -359,151 +440,233 @@ export default function InventoryWebhookSettingsPage() {
         </div>
       </section>
 
-      {/* Parameter Name Configuration Form */}
+      {/* Field Mapping Form */}
       <form
         onSubmit={handleSave}
-        className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6"
+        className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-slate-100">
+        {/* Form Header & Counters */}
+        <div className="p-6 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
             <h2 className="text-base font-bold text-slate-900">
-              Parameter Names Mapping
+              Field Mapping &amp; Permissions
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Only parameter names are configurable here. Flat keys (e.g.{' '}
-              <code className="font-mono text-slate-700">sku_code</code>) and dot-notation paths
-              (e.g. <code className="font-mono text-slate-700">item.sku</code>) are supported.
+              Set each field&apos;s incoming JSON parameter name (flat or dot-notation like{' '}
+              <code className="font-mono text-slate-700">pricing.mrp</code>) and choose{' '}
+              <strong>Match Only</strong>, <strong>Update</strong>, or <strong>Ignore</strong>.
             </p>
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {/* SKU param */}
-          <label className="block">
-            <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-              SKU Parameter Name
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-semibold">
+              {counts.match} Match
             </span>
-            <input
-              type="text"
-              value={config.sku_param}
-              onChange={(e) => setConfig((prev) => ({ ...prev, sku_param: e.target.value }))}
-              placeholder="sku"
-              className={`mt-1.5 w-full rounded-xl border px-3.5 py-2.5 text-sm font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 ${
-                validationErrors.sku_param
-                  ? 'border-rose-400 focus:ring-rose-200'
-                  : 'border-slate-300 focus:border-sky-500 focus:ring-sky-100'
-              }`}
-            />
-            {validationErrors.sku_param ? (
-              <span className="mt-1.5 block text-xs text-rose-600">{validationErrors.sku_param}</span>
-            ) : (
-              <span className="mt-1.5 block text-xs text-slate-400">
-                Matched against product &amp; variant SKU
-              </span>
-            )}
-          </label>
-
-          {/* Product Name param */}
-          <label className="block">
-            <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-              Product Name Parameter Name
+            <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
+              {counts.update} Update
             </span>
-            <input
-              type="text"
-              value={config.product_name_param}
-              onChange={(e) =>
-                setConfig((prev) => ({ ...prev, product_name_param: e.target.value }))
-              }
-              placeholder="product_name"
-              className={`mt-1.5 w-full rounded-xl border px-3.5 py-2.5 text-sm font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 ${
-                validationErrors.product_name_param
-                  ? 'border-rose-400 focus:ring-rose-200'
-                  : 'border-slate-300 focus:border-sky-500 focus:ring-sky-100'
-              }`}
-            />
-            {validationErrors.product_name_param ? (
-              <span className="mt-1.5 block text-xs text-rose-600">
-                {validationErrors.product_name_param}
-              </span>
-            ) : (
-              <span className="mt-1.5 block text-xs text-slate-400">
-                Recorded in inventory update notes
-              </span>
-            )}
-          </label>
-
-          {/* Inventory param */}
-          <label className="block">
-            <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-              Inventory Parameter Name
+            <span className="px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-600 font-semibold">
+              {counts.ignore} Ignored
             </span>
-            <input
-              type="text"
-              value={config.inventory_param}
-              onChange={(e) =>
-                setConfig((prev) => ({ ...prev, inventory_param: e.target.value }))
-              }
-              placeholder="inventory"
-              className={`mt-1.5 w-full rounded-xl border px-3.5 py-2.5 text-sm font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 ${
-                validationErrors.inventory_param
-                  ? 'border-rose-400 focus:ring-rose-200'
-                  : 'border-slate-300 focus:border-sky-500 focus:ring-sky-100'
-              }`}
-            />
-            {validationErrors.inventory_param ? (
-              <span className="mt-1.5 block text-xs text-rose-600">
-                {validationErrors.inventory_param}
-              </span>
-            ) : (
-              <span className="mt-1.5 block text-xs text-slate-400">
-                Sets exact stock quantity (non-negative integer)
-              </span>
-            )}
-          </label>
-        </div>
 
-        {validationErrors.duplicate && (
-          <div className="flex items-center gap-2 rounded-xl bg-rose-50 border border-rose-200 px-4 py-2.5 text-xs font-medium text-rose-700">
-            <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{validationErrors.duplicate}</span>
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 ml-1">
+              <button
+                type="button"
+                onClick={() => setViewFilter('all')}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                  viewFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                }`}
+              >
+                All ({schema.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewFilter('active')}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                  viewFilter === 'active' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                }`}
+              >
+                Active ({counts.match + counts.update})
+              </button>
+            </div>
           </div>
-        )}
-
-        <div className="flex items-start gap-2.5 rounded-xl bg-sky-50 border border-sky-200/80 px-4 py-3 text-xs text-sky-900">
-          <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" aria-hidden="true" />
-          <p>
-            When outward posts a payload, the API looks up the value of{' '}
-            <code className="font-mono font-semibold">{config.sku_param || 'sku'}</code> in{' '}
-            <strong>products</strong> and <strong>product variants</strong>. If found, its{' '}
-            <code className="font-mono">stock_qty</code> is replaced with the posted{' '}
-            <code className="font-mono font-semibold">{config.inventory_param || 'inventory'}</code>{' '}
-            value and product cache is refreshed. If the SKU does not exist, no record is created
-            and the API returns <code className="font-mono">404</code>.
-          </p>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-slate-100">
-          <button
-            type="button"
-            onClick={handleResetDefaults}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 transition-colors"
-          >
-            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Reset Defaults</span>
-          </button>
+        {/* Grouped Fields */}
+        <div className="divide-y divide-slate-200">
+          {groupedSchema.map((group) => (
+            <div key={group.name}>
+              <div className="px-6 py-2.5 bg-slate-50 border-b border-slate-100 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                {group.name}
+              </div>
 
-          <button
-            type="submit"
-            disabled={saving || hasValidationError}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-700 text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm"
-          >
-            {saving ? (
-              <RefreshCw className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
-            ) : (
-              <Save className="w-3.5 h-3.5" aria-hidden="true" />
-            )}
-            <span>{saving ? 'Saving...' : 'Save Configuration'}</span>
-          </button>
+              <div className="divide-y divide-slate-100">
+                {group.items.map((def) => {
+                  const entry = fields[def.key] || {
+                    param: def.defaultParam,
+                    mode: def.defaultMode,
+                  };
+                  const err = validationState.fieldErrors[def.key];
+                  const isLocked = Boolean(def.lockedMode);
+
+                  return (
+                    <div
+                      key={def.key}
+                      className={`px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start lg:items-center transition-colors ${
+                        entry.mode === 'ignore' ? 'bg-slate-50/40' : 'bg-white'
+                      }`}
+                    >
+                      {/* Field Info */}
+                      <div className="lg:col-span-4 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900">{def.label}</span>
+                          <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                            {def.type}
+                          </span>
+                          {def.supportsVariant && (
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200">
+                              +Variant
+                            </span>
+                          )}
+                          {isLocked && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300">
+                              <Lock className="w-2.5 h-2.5" aria-hidden="true" />
+                              Primary
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">{def.description}</p>
+                      </div>
+
+                      {/* Parameter Name Input */}
+                      <div className="lg:col-span-4">
+                        <label className="block">
+                          <span className="sr-only">{def.label} JSON parameter name</span>
+                          <input
+                            type="text"
+                            value={entry.param}
+                            onChange={(e) => updateField(def.key, { param: e.target.value })}
+                            placeholder={def.defaultParam}
+                            className={`w-full rounded-lg border px-3 py-2 text-xs sm:text-sm font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 ${
+                              err
+                                ? 'border-rose-400 focus:ring-rose-200'
+                                : 'border-slate-300 focus:border-sky-500 focus:ring-sky-100'
+                            }`}
+                          />
+                        </label>
+                        {err && <span className="mt-1 block text-[11px] text-rose-600">{err}</span>}
+                      </div>
+
+                      {/* Mode Selector */}
+                      <div className="lg:col-span-4 flex lg:justify-end">
+                        {isLocked ? (
+                          <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold">
+                            <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Primary Match (Required)</span>
+                          </div>
+                        ) : (
+                          <div
+                            className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-50 p-0.5 gap-0.5"
+                            role="group"
+                            aria-label={`${def.label} action mode`}
+                          >
+                            {MODE_OPTIONS.map((opt) => {
+                              const Icon = opt.icon;
+                              const active = entry.mode === opt.value;
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => updateField(def.key, { mode: opt.value })}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors ${
+                                    active
+                                      ? opt.activeClass
+                                      : 'border-transparent text-slate-500 hover:text-slate-800'
+                                  }`}
+                                >
+                                  <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                  <span>{opt.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Behavior Explanation + Actions */}
+        <div className="p-6 border-t border-slate-200 bg-slate-50/60 space-y-4">
+          <div className="flex items-start gap-2.5 rounded-xl bg-sky-50 border border-sky-200/80 px-4 py-3 text-xs text-sky-900">
+            <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <ul className="space-y-1 list-disc list-inside">
+              <li>
+                <strong>SKU</strong> is always required and matched against{' '}
+                <code className="font-mono">products</code> first, then{' '}
+                <code className="font-mono">product_variants</code>. Unknown SKUs return{' '}
+                <code className="font-mono">404</code> without creating records.
+              </li>
+              <li>
+                <strong>Match Only</strong> fields are never modified. If present in the payload and
+                different from the database value, the webhook aborts with{' '}
+                <code className="font-mono">409 Conflict</code>.
+              </li>
+              <li>
+                <strong>Update</strong> fields overwrite the database value when present in the
+                payload (omitted fields are left unchanged). Fields marked <strong>+Variant</strong>{' '}
+                update the variant row when a variant SKU is matched.
+              </li>
+              <li>
+                <strong>Ignore</strong> fields are completely untouched even if posted.
+              </li>
+            </ul>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-slate-500">
+              {validationState.hasError ? (
+                <span className="text-rose-600 font-semibold">
+                  Fix highlighted parameter errors before saving.
+                </span>
+              ) : isDirty ? (
+                <span className="text-amber-700 font-semibold">
+                  You have unsaved configuration changes.
+                </span>
+              ) : (
+                <span>All changes saved.</span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={handleResetDefaults}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Reset Defaults</span>
+              </button>
+
+              <button
+                type="submit"
+                disabled={saving || validationState.hasError}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-700 text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm"
+              >
+                {saving ? (
+                  <RefreshCw className="w-3.5 h-3.5 motion-safe:animate-spin" aria-hidden="true" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span>{saving ? 'Saving...' : 'Save Configuration'}</span>
+              </button>
+            </div>
+          </div>
         </div>
       </form>
 
@@ -513,13 +676,13 @@ export default function InventoryWebhookSettingsPage() {
           <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
               <Code2 className="w-4 h-4 text-sky-400" aria-hidden="true" />
-              <span>Expected JSON Payload</span>
+              <span>Expected JSON Payload (Active Fields)</span>
             </div>
             <CopyButton text={samplePayload} label="Copy JSON" variant="dark" />
           </div>
           <pre
             tabIndex={0}
-            className="p-4 text-xs leading-relaxed font-mono text-emerald-300 overflow-auto"
+            className="p-4 text-xs leading-relaxed font-mono text-emerald-300 overflow-auto max-h-80"
           >
             <code>{samplePayload}</code>
           </pre>
@@ -535,7 +698,7 @@ export default function InventoryWebhookSettingsPage() {
           </div>
           <pre
             tabIndex={0}
-            className="p-4 text-xs leading-relaxed font-mono text-slate-200 overflow-auto"
+            className="p-4 text-xs leading-relaxed font-mono text-slate-200 overflow-auto max-h-80"
           >
             <code>{curlSnippet}</code>
           </pre>
@@ -567,7 +730,7 @@ export default function InventoryWebhookSettingsPage() {
             <div className="p-6 text-center text-xs text-slate-500">Loading recent logs...</div>
           ) : logs.length === 0 ? (
             <div className="p-6 text-center text-xs text-slate-500">
-              No webhook inventory updates recorded yet.
+              No webhook updates recorded yet.
             </div>
           ) : (
             <table className="w-full text-left text-xs">
@@ -576,8 +739,8 @@ export default function InventoryWebhookSettingsPage() {
                   <th className="px-6 py-3 font-semibold">Time</th>
                   <th className="px-6 py-3 font-semibold">SKU</th>
                   <th className="px-6 py-3 font-semibold">Product</th>
-                  <th className="px-6 py-3 font-semibold">Stock Change</th>
-                  <th className="px-6 py-3 font-semibold">Note</th>
+                  <th className="px-6 py-3 font-semibold">Stock</th>
+                  <th className="px-6 py-3 font-semibold">Updated Fields / Note</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
