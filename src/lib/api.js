@@ -351,6 +351,18 @@ export const adminApi = {
     }
     return res;
   },
+  patch: async (url, body) => {
+    const res = await fetchAdminApi(url, { method: 'PATCH', body });
+    if (res && res.success) {
+      const segments = url.split('/').filter(Boolean);
+      const resourcePrefix = '/' + segments.slice(0, 2).join('/');
+      invalidateCache(resourcePrefix);
+      if (segments.length > 1) {
+        invalidateCache('/' + segments[0]);
+      }
+    }
+    return res;
+  },
   delete: async (url, options = {}) => {
     const res = await fetchAdminApi(url, { method: 'DELETE', ...(options.data ? { body: options.data } : {}) });
     if (res && res.success) {

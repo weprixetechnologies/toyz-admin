@@ -19,6 +19,10 @@ import {
   ShieldCheck,
   PencilLine,
   EyeOff,
+  KeyRound,
+  Trash2,
+  Sparkles,
+  X,
 } from 'lucide-react';
 
 const PARAM_NAME_REGEX = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
@@ -120,6 +124,8 @@ function CopyButton({ text, label = 'Copy', variant = 'secondary' }) {
   const styles =
     variant === 'dark'
       ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700'
+      : variant === 'emerald'
+      ? 'bg-emerald-700 hover:bg-emerald-800 text-white border border-emerald-700'
       : 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200';
 
   return (
@@ -132,7 +138,7 @@ function CopyButton({ text, label = 'Copy', variant = 'secondary' }) {
         className={`inline-flex items-center justify-center gap-1.5 min-h-[34px] min-w-[34px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${styles}`}
       >
         {status === 'copied' ? (
-          <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+          <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
         ) : status === 'failed' ? (
           <AlertCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" aria-hidden="true" />
         ) : (
@@ -176,10 +182,38 @@ const MODE_OPTIONS = [
 export default function InventoryWebhookSettingsPage() {
   const [schema, setSchema] = useState([]);
   const [defaults, setDefaults] = useState({});
+  const [busyMeta, setBusyMeta] = useState({
+    company: 'Provoke Play Tech',
+    financial_year: 'FY 2026-27',
+    section: 'inventory',
+    actions: ['alter', 'view'],
+    route_path: '/api/v1/webhooks/busy/provoke-play-tech/fy-2026-27/inventory',
+    preset: {
+      sku: { param: 'sku', mode: 'match' },
+      stock_qty: { param: 'inventory', mode: 'update' },
+      name: { param: 'product_name', mode: 'update' },
+      sale_price: { param: 'sale_price', mode: 'update' },
+      base_price: { param: 'mrp', mode: 'update' },
+      batch_number: { param: 'batch_number', mode: 'update' },
+    },
+  });
+
+  // Bearer auth state
+  const [authInfo, setAuthInfo] = useState({
+    enabled: false,
+    configured: false,
+    key_prefix: null,
+    created_at: null,
+  });
+  const [revealedKey, setRevealedKey] = useState(null);
+  const [authBusy, setAuthBusy] = useState(false);
+
+  // Mapping state
   const [itemsParam, setItemsParam] = useState('items');
   const [savedItemsParam, setSavedItemsParam] = useState('items');
   const [maxBatchSize, setMaxBatchSize] = useState(500);
   const [previewFormat, setPreviewFormat] = useState('batch'); // 'single' | 'array' | 'batch'
+  const [previewAction, setPreviewAction] = useState('alter'); // 'alter' | 'view'
   const [fields, setFields] = useState({});
   const [savedFields, setSavedFields] = useState({});
   const [viewFilter, setViewFilter] = useState('all'); // 'all' | 'active'
@@ -190,7 +224,9 @@ export default function InventoryWebhookSettingsPage() {
   const [logs, setLogs] = useState([]);
   const [logsLoading, setLogsLoading] = useState(true);
 
-  const webhookUrl = `${adminApi.baseURL}/webhooks/inventory`;
+  const apiOrigin = adminApi.baseURL.replace(/\/api\/v1\/?$/, '');
+  const busyWebhookUrl = `${apiOrigin}${busyMeta.route_path}`;
+  const genericWebhookUrl = `${adminApi.baseURL}/webhooks/inventory`;
 
   const loadConfig = useCallback(async () => {
     setLoading(true);
@@ -199,6 +235,8 @@ export default function InventoryWebhookSettingsPage() {
       if (res.success && res.data) {
         setSchema(Array.isArray(res.data.schema) ? res.data.schema : []);
         setDefaults(res.data.defaults || {});
+        if (res.data.busy) setBusyMeta((prev) => ({ ...prev, ...res.data.busy }));
+        if (res.data.auth) setAuthInfo(res.data.auth);
         const loadedItemsParam = res.data.items_param || 'items';
         setItemsParam(loadedItemsParam);
         setSavedItemsParam(loadedItemsParam);
@@ -239,6 +277,81 @@ export default function InventoryWebhookSettingsPage() {
     loadLogs();
   }, [loadConfig, loadLogs]);
 
+  const handleGenerateAuthKey = async () => {
+    if (
+      authInfo.configured &&
+      !confirm(
+        'Generate a new Bearer auth key? The previous key will stop working immediately until updated in BUSY.'
+      )
+    ) {
+      return;
+    }
+
+    setAuthBusy(true);
+    try {
+      const res = await adminApi.post('/admin/webhooks/inventory/auth-key', {});
+      if (res.success && res.data?.auth_key) {
+        setRevealedKey(res.data.auth_key);
+        if (res.data.auth) setAuthInfo(res.data.auth);
+        toast.success('Bearer auth key generated & enabled. Copy it now!');
+      } else {
+        toast.error(res.message || 'Failed to generate auth key');
+      }
+    } catch (err) {
+      toast.error(err.message || 'Error generating auth key');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleToggleAuth = async () => {
+    const nextEnabled = !authInfo.enabled;
+    setAuthBusy(true);
+    try {
+      const res = await adminApi.put('/admin/webhooks/inventory/auth-key', {
+        enabled: nextEnabled,
+      });
+      if (res.success && res.data?.auth) {
+        setAuthInfo(res.data.auth);
+        toast.success(
+          nextEnabled ? 'Bearer authentication enabled.' : 'Bearer authentication disabled.'
+        );
+      } else {
+        toast.error(res.message || 'Failed to update authentication setting');
+      }
+    } catch (err) {
+      toast.error(err.message || 'Error updating authentication setting');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleRevokeAuthKey = async () => {
+    if (
+      !confirm(
+        'Revoke the current Bearer auth key and disable authentication? Incoming requests will no longer require an Authorization header.'
+      )
+    ) {
+      return;
+    }
+
+    setAuthBusy(true);
+    try {
+      const res = await adminApi.delete('/admin/webhooks/inventory/auth-key');
+      if (res.success && res.data?.auth) {
+        setAuthInfo(res.data.auth);
+        setRevealedKey(null);
+        toast.success('Bearer auth key revoked.');
+      } else {
+        toast.error(res.message || 'Failed to revoke auth key');
+      }
+    } catch (err) {
+      toast.error(err.message || 'Error revoking auth key');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
   const updateField = (key, patch) => {
     setFields((prev) => ({
       ...prev,
@@ -249,7 +362,28 @@ export default function InventoryWebhookSettingsPage() {
     }));
   };
 
-  // Group schema entries preserving backend order
+  const handleApplyBusyPreset = () => {
+    const preset = busyMeta.preset || {};
+    const next = {};
+    for (const def of schema) {
+      if (preset[def.key]) {
+        next[def.key] = {
+          param: preset[def.key].param,
+          mode: def.lockedMode ? def.lockedMode : preset[def.key].mode,
+        };
+      } else {
+        next[def.key] = {
+          param: fields[def.key]?.param || def.defaultParam,
+          mode: def.lockedMode ? def.lockedMode : 'ignore',
+        };
+      }
+    }
+    setFields(next);
+    toast('BUSY Connect preset applied (6 fields). Click Save Configuration to persist.', {
+      icon: '✨',
+    });
+  };
+
   const groupedSchema = useMemo(() => {
     const groups = [];
     const map = new Map();
@@ -355,12 +489,13 @@ export default function InventoryWebhookSettingsPage() {
   }, [itemsParam]);
 
   const samplePayload = useMemo(() => {
-    const buildItem = (skuSample, nameSample, invDelta = 0) => {
+    const buildItem = (skuSample, nameSample, invDelta = 0, batchSample = 'B-101') => {
       const obj = {};
       for (const field of activeFieldList) {
         let val = field.sample;
         if (field.key === 'sku') val = skuSample;
         else if (field.key === 'name') val = nameSample;
+        else if (field.key === 'batch_number') val = batchSample;
         else if (field.key === 'stock_qty' && typeof val === 'number') {
           val = Math.max(0, val + invDelta);
         }
@@ -369,12 +504,12 @@ export default function InventoryWebhookSettingsPage() {
       return obj;
     };
 
-    const item1 = buildItem('PRD-1001', 'Sample RC Car', 0);
+    const item1 = buildItem('RC-102', 'Sample car', 0, 'B-101');
     if (previewFormat === 'single') {
       return JSON.stringify(item1, null, 2);
     }
 
-    const item2 = buildItem('PRD-1002', 'Sample Action Figure', -10);
+    const item2 = buildItem('RC-103', 'Sample truck', -10, 'B-102');
     if (previewFormat === 'array') {
       return JSON.stringify([item1, item2], null, 2);
     }
@@ -389,8 +524,21 @@ export default function InventoryWebhookSettingsPage() {
     try {
       singleLine = JSON.stringify(JSON.parse(samplePayload));
     } catch (_) {}
-    return `curl -X POST "${webhookUrl}" \\\n  -H "Content-Type: application/json" \\\n  -d '${singleLine}'`;
-  }, [samplePayload, webhookUrl]);
+
+    const lines = [
+      `curl -X POST "${busyWebhookUrl}"`,
+      `  -H "Content-Type: application/json"`,
+      `  -H "X-Busy-Section: inventory"`,
+      `  -H "X-Busy-Action: ${previewAction}"`,
+    ];
+
+    if (authInfo.enabled) {
+      lines.push(`  -H "Authorization: Bearer ${revealedKey || '<YOUR_AUTH_KEY>'}"`);
+    }
+
+    lines.push(`  -d '${singleLine}'`);
+    return lines.join(' \\\n');
+  }, [samplePayload, busyWebhookUrl, previewAction, authInfo.enabled, revealedKey]);
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -422,6 +570,7 @@ export default function InventoryWebhookSettingsPage() {
         setSavedItemsParam(nextItemsParam);
         setFields(res.data.fields);
         setSavedFields(res.data.fields);
+        if (res.data.auth) setAuthInfo(res.data.auth);
         toast.success('Webhook field configuration saved!');
       } else {
         toast.error(res.message || 'Failed to save webhook configuration');
@@ -467,13 +616,19 @@ export default function InventoryWebhookSettingsPage() {
             <Radio className="w-5 h-5" aria-hidden="true" />
           </div>
           <div>
-            <h1 className="text-xl font-extrabold text-slate-900">
-              Product &amp; Inventory Webhook API
-            </h1>
-            <p className="text-sm text-slate-500 mt-0.5">
-              Choose which incoming JSON fields are matched only, allowed to update (including
-              pricing, inventory, tax, dimensions, and flags), or ignored. Primary matching is
-              always by <strong>SKU</strong>.
+            <div className="flex flex-wrap items-center gap-2 mb-0.5">
+              <h1 className="text-xl font-extrabold text-slate-900">
+                BUSY API Connect &amp; Inventory Webhook
+              </h1>
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                {busyMeta.company} · {busyMeta.financial_year}
+              </span>
+            </div>
+            <p className="text-sm text-slate-500">
+              Dedicated inventory webhook with Bearer auth key generation,{' '}
+              <code className="font-mono text-slate-700">alter</code> /{' '}
+              <code className="font-mono text-slate-700">view</code> event handling, batch SKU
+              support, and configurable field permissions.
             </p>
           </div>
         </div>
@@ -485,26 +640,199 @@ export default function InventoryWebhookSettingsPage() {
         )}
       </div>
 
-      {/* Webhook Endpoint URL */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-3">
+      {/* Endpoints Card */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-            Webhook Endpoint
+            Webhook Endpoints
           </h2>
-          <span className="text-xs text-slate-500">Outward system sends HTTP POST JSON here</span>
+          <span className="text-xs text-slate-500">
+            Returns HTTP <code className="font-mono">200 {`{"success":true}`}</code> · No redirects
+          </span>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3">
-          <span className="inline-flex items-center self-start sm:self-center px-2.5 py-1 rounded-md bg-emerald-600 text-white text-xs font-bold tracking-wide shrink-0">
-            POST
-          </span>
-          <code className="flex-1 text-xs sm:text-sm font-mono text-slate-900 break-all select-all">
-            {webhookUrl}
-          </code>
-          <div className="shrink-0">
-            <CopyButton text={webhookUrl} label="Copy URL" />
+        {/* Dedicated BUSY Route */}
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-bold text-slate-800">Dedicated BUSY Connect Route</span>
+            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+              Recommended · {busyMeta.financial_year}
+            </span>
+          </div>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3">
+            <span className="inline-flex items-center self-start sm:self-center px-2.5 py-1 rounded-md bg-emerald-600 text-white text-xs font-bold tracking-wide shrink-0">
+              POST
+            </span>
+            <code className="flex-1 text-xs sm:text-sm font-mono text-slate-900 break-all select-all">
+              {busyWebhookUrl}
+            </code>
+            <div className="shrink-0">
+              <CopyButton text={busyWebhookUrl} label="Copy URL" />
+            </div>
           </div>
         </div>
+
+        {/* Generic Route */}
+        <div className="space-y-1.5">
+          <span className="text-xs font-semibold text-slate-600">
+            Generic Inventory Route (headers optional)
+          </span>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 bg-slate-50/70 border border-slate-200 rounded-xl p-2.5">
+            <span className="inline-flex items-center self-start sm:self-center px-2 py-0.5 rounded bg-slate-700 text-white text-[11px] font-bold tracking-wide shrink-0">
+              POST
+            </span>
+            <code className="flex-1 text-xs font-mono text-slate-700 break-all select-all">
+              {genericWebhookUrl}
+            </code>
+            <div className="shrink-0">
+              <CopyButton text={genericWebhookUrl} label="Copy URL" />
+            </div>
+          </div>
+        </div>
+
+        {/* Compact BUSY Header Reference */}
+        <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-slate-600">
+          <span className="font-semibold text-slate-700">Required BUSY headers:</span>
+          <code className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-slate-800">
+            X-Busy-Section: inventory
+          </code>
+          <code className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-slate-800">
+            X-Busy-Action: alter | view
+          </code>
+          <span className="text-slate-500">
+            (<strong>alter</strong> = update supplied fields; <strong>view</strong> = upsert snapshot)
+          </span>
+        </div>
+      </section>
+
+      {/* Bearer Authentication Key Card */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div
+              className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+                authInfo.enabled
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
+                  : 'bg-slate-100 border-slate-200 text-slate-500'
+              }`}
+            >
+              <KeyRound className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+                  Bearer Authentication Key
+                </h2>
+                {authInfo.enabled ? (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    Enabled
+                  </span>
+                ) : authInfo.configured ? (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                    Paused (Disabled)
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                    No key configured
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Generate a Bearer token here and share it privately with BUSY so incoming requests
+                send <code className="font-mono text-slate-700">Authorization: Bearer &lt;key&gt;</code>.
+                Only the SHA-256 hash is stored on the server.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleGenerateAuthKey}
+              disabled={authBusy}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white disabled:opacity-50 transition-colors"
+            >
+              <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{authInfo.configured ? 'Rotate Key' : 'Generate Auth Key'}</span>
+            </button>
+
+            {authInfo.configured && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleToggleAuth}
+                  disabled={authBusy}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors disabled:opacity-50 ${
+                    authInfo.enabled
+                      ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                      : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                  }`}
+                >
+                  <span>{authInfo.enabled ? 'Disable Auth' : 'Enable Auth'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleRevokeAuthKey}
+                  disabled={authBusy}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 disabled:opacity-50 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Revoke</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Stored Key Summary */}
+        {authInfo.configured && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 border border-slate-200 px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-slate-500 font-medium">Active key:</span>
+              <code className="font-mono font-bold text-slate-900">{authInfo.key_prefix}</code>
+            </div>
+            {authInfo.created_at && (
+              <span className="text-slate-400">
+                Created {new Date(authInfo.created_at).toLocaleString()}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* One-time Plaintext Reveal Banner */}
+        {revealedKey && (
+          <div className="rounded-xl bg-emerald-50 border border-emerald-300 p-4 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold text-emerald-900">
+                  Copy your new Bearer auth key now — it will not be shown again!
+                </p>
+                <p className="text-[11px] text-emerald-800 mt-0.5">
+                  Configure this exact token in BUSY API Connect under Bearer Authentication.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRevealedKey(null)}
+                aria-label="Dismiss revealed key"
+                className="p-1 rounded-lg text-emerald-700 hover:bg-emerald-100"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 bg-white border border-emerald-200 rounded-lg p-2.5">
+              <code className="flex-1 text-xs font-mono text-slate-900 break-all select-all">
+                {revealedKey}
+              </code>
+              <div className="flex items-center gap-2 shrink-0">
+                <CopyButton text={revealedKey} label="Copy Key" variant="emerald" />
+                <CopyButton text={`Bearer ${revealedKey}`} label="Copy Header Value" />
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Field Mapping Form */}
@@ -526,6 +854,15 @@ export default function InventoryWebhookSettingsPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={handleApplyBusyPreset}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Apply BUSY Preset</span>
+            </button>
+
             <span className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-semibold">
               {counts.match} Match
             </span>
@@ -536,7 +873,7 @@ export default function InventoryWebhookSettingsPage() {
               {counts.ignore} Ignored
             </span>
 
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 ml-1">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
               <button
                 type="button"
                 onClick={() => setViewFilter('all')}
@@ -568,7 +905,7 @@ export default function InventoryWebhookSettingsPage() {
             <p className="text-xs text-slate-500 mt-0.5">
               Accepts a <strong>single JSON object</strong>, a <strong>top-level JSON array</strong>,
               or a <strong>wrapped array</strong> under the key below (up to {maxBatchSize} items
-              per request). Each SKU is validated and updated independently.
+              per request). Each SKU is processed independently.
             </p>
           </div>
           <div className="lg:col-span-5">
@@ -625,6 +962,11 @@ export default function InventoryWebhookSettingsPage() {
                           <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
                             {def.type}
                           </span>
+                          {def.busyField && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                              BUSY
+                            </span>
+                          )}
                           {def.supportsVariant && (
                             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200">
                               +Variant
@@ -709,30 +1051,24 @@ export default function InventoryWebhookSettingsPage() {
             <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" aria-hidden="true" />
             <ul className="space-y-1 list-disc list-inside">
               <li>
-                <strong>Multiple SKUs</strong> in one POST (top-level array or under{' '}
-                <code className="font-mono">{itemsParam || 'items'}</code>) are processed
-                independently: valid items update even if another SKU fails. Mixed outcomes return{' '}
-                <code className="font-mono">207 Multi-Status</code> with per-item{' '}
-                <code className="font-mono">results</code> and <code className="font-mono">summary</code>.
+                <strong>BUSY events</strong>: <code className="font-mono">alter</code> updates only
+                supplied fields for an existing SKU (404 if missing).{' '}
+                <code className="font-mono">view</code> upserts snapshots (creates new products if
+                the SKU does not exist yet).
               </li>
               <li>
-                <strong>SKU</strong> is always required and matched against{' '}
-                <code className="font-mono">products</code> first, then{' '}
-                <code className="font-mono">product_variants</code>. Unknown SKUs return{' '}
-                <code className="font-mono">404</code> without creating records.
+                <strong>Missing or zero prices</strong> are automatically omitted on BUSY events so
+                existing pricing is never overwritten with <code className="font-mono">0</code>.
               </li>
               <li>
-                <strong>Match Only</strong> fields are never modified. If present in the payload and
-                different from the database value, the webhook aborts with{' '}
-                <code className="font-mono">409 Conflict</code>.
+                <strong>Repeated events are safe</strong> (idempotent): unchanged payloads return
+                HTTP <code className="font-mono">200 {`{"success":true}`}</code> with no duplicate
+                inventory log entries.
               </li>
               <li>
-                <strong>Update</strong> fields overwrite the database value when present in the
-                payload (omitted fields are left unchanged). Fields marked <strong>+Variant</strong>{' '}
-                update the variant row when a variant SKU is matched.
-              </li>
-              <li>
-                <strong>Ignore</strong> fields are completely untouched even if posted.
+                <strong>Match Only</strong> fields are never modified and abort with{' '}
+                <code className="font-mono">409 Conflict</code> if mismatched.{' '}
+                <strong>Update</strong> fields overwrite DB values when present.
               </li>
             </ul>
           </div>
@@ -852,13 +1188,32 @@ export default function InventoryWebhookSettingsPage() {
             <div>
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
                 <Code2 className="w-4 h-4 text-amber-400" aria-hidden="true" />
-                <span>Sample cURL Request</span>
+                <span>Sample cURL Request (BUSY Connect)</span>
               </div>
               <p className="text-[11px] text-slate-400 font-mono mt-0.5">
-                Matches selected format: {previewFormat === 'batch' ? 'Wrapped Array' : previewFormat === 'array' ? 'Top-Level Array' : 'Single Object'}
+                X-Busy-Action: {previewAction} ·{' '}
+                {authInfo.enabled ? 'Bearer Auth Enabled' : 'No Auth Header'}
               </p>
             </div>
-            <CopyButton text={curlSnippet} label="Copy cURL" variant="dark" />
+            <div className="flex items-center gap-2">
+              <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-[11px]">
+                {['alter', 'view'].map((act) => (
+                  <button
+                    key={act}
+                    type="button"
+                    onClick={() => setPreviewAction(act)}
+                    className={`px-2 py-0.5 rounded font-semibold transition-colors ${
+                      previewAction === act
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {act}
+                  </button>
+                ))}
+              </div>
+              <CopyButton text={curlSnippet} label="Copy cURL" variant="dark" />
+            </div>
           </div>
           <pre
             tabIndex={0}

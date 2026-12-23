@@ -188,6 +188,7 @@ export default function AdminProductsPage() {
     try {
       const res = await adminApi.patch(`/products/${productId}/status`, { is_active: newStatus });
       if (res.success) {
+        adminApi.invalidateCache('/products');
         toast.success(
           `Product status changed to ${newStatus === 1 ? 'ACTIVE' : 'INACTIVE'}`,
           { icon: newStatus === 1 ? '🟢' : '⚪' }
