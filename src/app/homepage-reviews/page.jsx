@@ -18,6 +18,8 @@ import {
   Star,
   X,
   ExternalLink,
+  Sparkles,
+  RotateCcw,
 } from 'lucide-react';
 
 const EMPTY_FORM = {
@@ -37,6 +39,17 @@ export default function AdminHomepageReviewsPage() {
     title: 'VOICES OF OUR CUSTOMERS',
   });
   const [reviews, setReviews] = useState([]);
+  const [demoTemplate, setDemoTemplate] = useState({
+    section: { enabled: true, subtitle: 'TESTIMONIALS', title: 'VOICES OF PLAY' },
+    reviews: [],
+  });
+  const [demoCount, setDemoCount] = useState(0);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoModalOpen, setDemoModalOpen] = useState(false);
+  const [demoDraft, setDemoDraft] = useState({
+    section: { enabled: true, subtitle: 'TESTIMONIALS', title: 'VOICES OF PLAY' },
+    reviews: [],
+  });
   const [loading, setLoading] = useState(true);
   const [savingSection, setSavingSection] = useState(false);
 
@@ -56,6 +69,8 @@ export default function AdminHomepageReviewsPage() {
       if (res.success && res.data) {
         if (res.data.section) setSection(res.data.section);
         setReviews(Array.isArray(res.data.reviews) ? res.data.reviews : []);
+        if (res.data.demo_template) setDemoTemplate(res.data.demo_template);
+        setDemoCount(Number(res.data.demo_count) || 0);
       } else {
         toast.error(res.message || 'Failed to load homepage reviews');
       }
@@ -69,6 +84,127 @@ export default function AdminHomepageReviewsPage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const handleLoadDemo = async () => {
+    setDemoBusy(true);
+    try {
+      const res = await adminApi.post('/homepage-reviews/admin/demo/load', {
+        replace_existing_demo: true,
+        apply_section: true,
+      });
+      if (res.success) {
+        toast.success(res.message || 'Demo reviews loaded!');
+        await loadData();
+      } else {
+        toast.error(res.message || 'Failed to load demo reviews');
+      }
+    } catch (err) {
+      toast.error(err.message || 'Error loading demo reviews');
+    } finally {
+      setDemoBusy(false);
+    }
+  };
+
+  const handleResetDemo = async ({ autoLoad = true, restoreFactory = true } = {}) => {
+    const promptMsg = autoLoad
+      ? 'Reset demo template to factory defaults and auto-load fresh demo reviews? (Your real non-demo reviews will stay untouched.)'
+      : 'Remove all currently loaded demo reviews? (Your real non-demo reviews will stay untouched.)';
+    if (!confirm(promptMsg)) return;
+
+    setDemoBusy(true);
+    try {
+      const res = await adminApi.post('/homepage-reviews/admin/demo/reset', {
+        restore_factory: restoreFactory,
+        auto_load: autoLoad,
+      });
+      if (res.success) {
+        toast.success(res.message || 'Demo reset complete!');
+        if (demoModalOpen) setDemoModalOpen(false);
+        await loadData();
+      } else {
+        toast.error(res.message || 'Failed to reset demo');
+      }
+    } catch (err) {
+      toast.error(err.message || 'Error resetting demo');
+    } finally {
+      setDemoBusy(false);
+    }
+  };
+
+  const openDemoEditor = () => {
+    setDemoDraft({
+      section: { ...(demoTemplate.section || section) },
+      reviews: (demoTemplate.reviews || []).map((r) => ({ ...r })),
+    });
+    setDemoModalOpen(true);
+  };
+
+  const updateDemoDraftReview = (idx, patch) => {
+    setDemoDraft((prev) => ({
+      ...prev,
+      reviews: prev.reviews.map((r, i) => (i === idx ? { ...r, ...patch } : r)),
+    }));
+  };
+
+  const addDemoDraftReview = () => {
+    setDemoDraft((prev) => ({
+      ...prev,
+      reviews: [
+        ...prev.reviews,
+        { author_name: '', author_role: '', avatar_url: '', quote: '', rating: 5 },
+      ],
+    }));
+  };
+
+  const removeDemoDraftReview = (idx) => {
+    setDemoDraft((prev) => ({
+      ...prev,
+      reviews: prev.reviews.filter((_, i) => i !== idx),
+    }));
+  };
+
+  const handleSaveDemoTemplate = async (loadAfterSave = false) => {
+    const validReviews = demoDraft.reviews.filter(
+      (r) => r.author_name.trim() && r.quote.trim()
+    );
+    if (validReviews.length === 0) {
+      toast.error('Please keep at least one demo review with a name and quote.');
+      return;
+    }
+
+    setDemoBusy(true);
+    try {
+      const res = await adminApi.put('/homepage-reviews/admin/demo-template', {
+        section: demoDraft.section,
+        reviews: validReviews,
+      });
+      if (!res.success) {
+        toast.error(res.message || 'Failed to save demo template');
+        return;
+      }
+      if (res.data?.demo_template) setDemoTemplate(res.data.demo_template);
+
+      if (loadAfterSave) {
+        const loadRes = await adminApi.post('/homepage-reviews/admin/demo/load', {
+          replace_existing_demo: true,
+          apply_section: true,
+        });
+        if (loadRes.success) {
+          toast.success(loadRes.message || 'Demo template saved & loaded!');
+        } else {
+          toast.error(loadRes.message || 'Saved template, but failed to load onto homepage.');
+        }
+      } else {
+        toast.success('Demo template saved!');
+      }
+      setDemoModalOpen(false);
+      await loadData();
+    } catch (err) {
+      toast.error(err.message || 'Error saving demo template');
+    } finally {
+      setDemoBusy(false);
+    }
+  };
 
   const handleSaveSection = async (e) => {
     e.preventDefault();
@@ -340,11 +476,11 @@ export default function AdminHomepageReviewsPage() {
           </div>
 
           {/* Live Heading Preview */}
-          <div className="rounded-2xl bg-[#0B0B0D] px-6 py-8 text-center border border-slate-800">
+          <div className="rounded-2xl bg-[#F4F5F7] px-6 py-8 text-center border border-slate-200">
             <p className="text-[11px] font-extrabold tracking-[0.24em] uppercase text-[#F51F2D]">
               {section.subtitle || 'TESTIMONIALS'}
             </p>
-            <p className="text-2xl sm:text-3xl font-black uppercase tracking-tight text-white mt-2">
+            <p className="text-2xl sm:text-3xl font-black uppercase tracking-tight text-[#111827] mt-2">
               {section.title || 'VOICES OF OUR CUSTOMERS'}
             </p>
           </div>
@@ -378,7 +514,37 @@ export default function AdminHomepageReviewsPage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleLoadDemo}
+              disabled={demoBusy}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 disabled:opacity-50 transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Load Demo</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleResetDemo({ autoLoad: true, restoreFactory: true })}
+              disabled={demoBusy}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 disabled:opacity-50 transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Reset Demo</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openDemoEditor}
+              disabled={demoBusy}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 disabled:opacity-50 transition-colors"
+            >
+              <PencilLine className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Edit Demo ({demoTemplate.reviews?.length || 0})</span>
+            </button>
+
             <button
               type="button"
               onClick={loadData}
@@ -401,6 +567,22 @@ export default function AdminHomepageReviewsPage() {
             </button>
           </div>
         </div>
+
+        {demoCount > 0 && (
+          <div className="px-6 py-2.5 bg-indigo-50/70 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-900">
+            <span>
+              <strong>{demoCount} demo review{demoCount === 1 ? '' : 's'}</strong> currently loaded on the homepage.
+            </span>
+            <button
+              type="button"
+              onClick={() => handleResetDemo({ autoLoad: false, restoreFactory: false })}
+              disabled={demoBusy}
+              className="font-bold text-rose-700 hover:underline disabled:opacity-50"
+            >
+              Clear Demo Only
+            </button>
+          </div>
+        )}
 
         {reviews.length === 0 ? (
           <div className="p-12 text-center text-sm text-slate-500">
@@ -444,6 +626,11 @@ export default function AdminHomepageReviewsPage() {
                     >
                       {rev.is_active ? 'Visible' : 'Hidden'}
                     </span>
+                    {Boolean(rev.is_demo) && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200">
+                        DEMO
+                      </span>
+                    )}
                     <span className="inline-flex items-center gap-0.5 text-amber-500 text-xs font-bold">
                       <Star className="w-3 h-3 fill-current" aria-hidden="true" />
                       {rev.rating || 5}
@@ -680,6 +867,183 @@ export default function AdminHomepageReviewsPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Editable Demo Template Modal */}
+      {demoModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="demo-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDemoModalOpen(false);
+          }}
+        >
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 shrink-0">
+              <div>
+                <h2 id="demo-modal-title" className="text-base font-extrabold text-slate-900">
+                  Customize Demo Reviews Template
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Edit the demo title, subtitle, and reviews used when clicking Load Demo.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDemoModalOpen(false)}
+                aria-label="Close demo editor"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5 overflow-y-auto flex-1">
+              {/* Demo Heading */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
+                <label className="block">
+                  <span className="text-[11px] font-bold uppercase text-slate-600">
+                    Demo Subtitle
+                  </span>
+                  <input
+                    type="text"
+                    value={demoDraft.section?.subtitle || ''}
+                    onChange={(e) =>
+                      setDemoDraft((prev) => ({
+                        ...prev,
+                        section: { ...prev.section, subtitle: e.target.value },
+                      }))
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-500 focus:outline-none"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[11px] font-bold uppercase text-slate-600">
+                    Demo Title
+                  </span>
+                  <input
+                    type="text"
+                    value={demoDraft.section?.title || ''}
+                    onChange={(e) =>
+                      setDemoDraft((prev) => ({
+                        ...prev,
+                        section: { ...prev.section, title: e.target.value },
+                      }))
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+
+              {/* Demo Reviews List */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Demo Review Cards ({demoDraft.reviews.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={addDemoDraftReview}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Add Demo Card</span>
+                  </button>
+                </div>
+
+                {demoDraft.reviews.map((rev, idx) => (
+                  <div
+                    key={idx}
+                    className="p-4 rounded-xl border border-slate-200 bg-white space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-mono font-bold text-slate-400">
+                        Demo #{idx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeDemoDraftReview(idx)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline"
+                      >
+                        <Trash2 className="w-3 h-3" aria-hidden="true" /> Remove
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Name *"
+                        value={rev.author_name || ''}
+                        onChange={(e) =>
+                          updateDemoDraftReview(idx, { author_name: e.target.value })
+                        }
+                        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Role / City"
+                        value={rev.author_role || ''}
+                        onChange={(e) =>
+                          updateDemoDraftReview(idx, { author_role: e.target.value })
+                        }
+                        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Avatar URL (optional)"
+                        value={rev.avatar_url || ''}
+                        onChange={(e) =>
+                          updateDemoDraftReview(idx, { avatar_url: e.target.value })
+                        }
+                        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900"
+                      />
+                    </div>
+                    <textarea
+                      rows={2}
+                      placeholder="Review quote *"
+                      value={rev.quote || ''}
+                      onChange={(e) => updateDemoDraftReview(idx, { quote: e.target.value })}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleResetDemo({ autoLoad: true, restoreFactory: true })}
+                disabled={demoBusy}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Reset to Factory Demo</span>
+              </button>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleSaveDemoTemplate(false)}
+                  disabled={demoBusy}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 disabled:opacity-50"
+                >
+                  Save Template
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSaveDemoTemplate(true)}
+                  disabled={demoBusy}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50"
+                >
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Save &amp; Load Now</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
