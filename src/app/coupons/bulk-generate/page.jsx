@@ -29,6 +29,7 @@ export default function BulkGenerateCouponsPage() {
         discount_value: parseFloat(form.discount_value),
         min_order_amount: parseFloat(form.min_order_amount || 0),
         min_cart_value: parseFloat(form.min_order_amount || 0),
+        max_uses: form.usage_limit ? parseInt(form.usage_limit, 10) : 1,
         usage_limit: form.usage_limit ? parseInt(form.usage_limit, 10) : 1
       });
 
@@ -117,7 +118,7 @@ export default function BulkGenerateCouponsPage() {
                   className="w-full border rounded px-3 py-2 text-sm"
                 >
                   <option value="percent">Percentage (%)</option>
-                  <option value="fixed">Fixed Amount (₹)</option>
+                  <option value="flat">Flat Amount (₹)</option>
                 </select>
               </div>
               <div>

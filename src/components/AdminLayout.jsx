@@ -12,7 +12,7 @@ import {
   Inbox, Bot, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Menu, X,
   ExternalLink, Sparkles, Clock, Share2, FolderTree, FileSpreadsheet,
   Ticket, Image, PanelsTopLeft, Hash, Compass, Smartphone, AlertTriangle,
-  Globe, Store, Radio, FileText
+  Globe, Store, Radio, FileText, Images, MessageSquareQuote
 } from 'lucide-react';
 
 const ROUTE_PREFETCH_API = {
@@ -78,6 +78,9 @@ const NAV_SECTIONS = [
     title: 'Storefront & Design',
     items: [
       { label: 'Homepage Layout', href: '/homepage-layout', icon: PanelsTopLeft },
+      { label: 'Shop by Category', href: '/homepage-categories', icon: FolderTree },
+      { label: 'Homepage Reviews', href: '/homepage-reviews', icon: MessageSquareQuote },
+      { label: 'Gallery', href: '/gallery', icon: Images },
       { label: 'Policy Maker & Legal', href: '/policies', icon: FileText, badge: 'Legal', badgeColor: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' },
       { label: 'Section Tags', href: '/section-tags', icon: Hash },
       { label: 'Header & Logo', href: '/settings/header', icon: PanelTop },

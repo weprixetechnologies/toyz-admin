@@ -6,8 +6,9 @@ import toast from 'react-hot-toast';
 import {
   PanelTop, Save, RotateCcw, Upload, Image as ImageIcon, Trash2,
   CheckCircle2, Eye, HelpCircle, ArrowRight, Star, ShoppingCart,
-  Heart, User, Search, Copy
+  Heart, User, Search, Copy, ChevronDown
 } from 'lucide-react';
+import MenuBuilder from './MenuBuilder';
 
 const DEFAULT_HEADER_CONFIG = {
   logo_url: '',
@@ -21,7 +22,18 @@ const DEFAULT_HEADER_CONFIG = {
     shipping_text: 'Free Shipping on Orders Above ₹999',
     discount_text: 'Get 10% OFF on First Order | Use Code: TOY10',
     returns_text: 'Easy Returns | 100% Original Products'
-  }
+  },
+  left_menu: [
+    { id: 'lm-home', label: 'Home', url: '/', target: '_self', enabled: true, icon: 'none', children: [] },
+    { id: 'lm-shop', label: 'Shop', url: '/products', target: '_self', enabled: true, icon: 'none', children: [] },
+    { id: 'lm-categories', label: 'Categories', url: '/categories', target: '_self', enabled: true, icon: 'none', children: [] },
+    { id: 'lm-offers', label: 'Offers', url: '/offers', target: '_self', enabled: true, icon: 'none', children: [] },
+    { id: 'lm-gallery', label: 'Gallery', url: '/gallery', target: '_self', enabled: true, icon: 'none', children: [] },
+    { id: 'lm-blogs', label: 'Blogs', url: '/blogs', target: '_self', enabled: true, icon: 'none', children: [] }
+  ],
+  right_menu: [
+    { id: 'rm-contact', label: 'Contact Us', url: 'tel:+919999999999', target: '_self', enabled: true, icon: 'phone', children: [] }
+  ]
 };
 
 export default function HeaderSettingsPage() {
@@ -30,16 +42,57 @@ export default function HeaderSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [footerLogo, setFooterLogo] = useState('');
+  const [linkOptions, setLinkOptions] = useState({
+    categories: [],
+    brands: [],
+    policies: [],
+    blogs: [],
+  });
 
   useEffect(() => {
     loadSettings();
+    loadLinkOptions();
   }, []);
+
+  const loadLinkOptions = async () => {
+    try {
+      const [catRes, brandRes, policyRes, blogRes] = await Promise.all([
+        adminApi.get('/categories').catch(() => null),
+        adminApi.get('/brands').catch(() => null),
+        adminApi.get('/policies').catch(() => null),
+        adminApi.get('/blogs', { limit: 100 }).catch(() => null),
+      ]);
+
+      setLinkOptions({
+        categories: Array.isArray(catRes?.data?.categories)
+          ? catRes.data.categories
+          : Array.isArray(catRes?.data)
+          ? catRes.data
+          : [],
+        brands: Array.isArray(brandRes?.data?.brands)
+          ? brandRes.data.brands
+          : Array.isArray(brandRes?.data)
+          ? brandRes.data
+          : [],
+        policies: Array.isArray(policyRes?.data?.policies)
+          ? policyRes.data.policies
+          : Array.isArray(policyRes?.data)
+          ? policyRes.data
+          : [],
+        blogs: Array.isArray(blogRes?.data?.blogs)
+          ? blogRes.data.blogs
+          : Array.isArray(blogRes?.data)
+          ? blogRes.data
+          : [],
+      });
+    } catch (_) {}
+  };
 
   const loadSettings = async () => {
     setLoading(true);
     try {
       // 1. Load Header settings
-      const res = await adminApi.get('/header');
+      const res = await adminApi.get('/header', {}, { skipCache: true });
       if (res.success && res.data) {
         setConfig({
           ...DEFAULT_HEADER_CONFIG,
@@ -47,7 +100,13 @@ export default function HeaderSettingsPage() {
           announcement_bar: {
             ...DEFAULT_HEADER_CONFIG.announcement_bar,
             ...(res.data.announcement_bar || {})
-          }
+          },
+          left_menu: Array.isArray(res.data.left_menu)
+            ? res.data.left_menu
+            : DEFAULT_HEADER_CONFIG.left_menu,
+          right_menu: Array.isArray(res.data.right_menu)
+            ? res.data.right_menu
+            : DEFAULT_HEADER_CONFIG.right_menu,
         });
       } else {
         // Fallback to /settings
@@ -61,7 +120,13 @@ export default function HeaderSettingsPage() {
             announcement_bar: {
               ...DEFAULT_HEADER_CONFIG.announcement_bar,
               ...(parsed.announcement_bar || {})
-            }
+            },
+            left_menu: Array.isArray(parsed.left_menu)
+              ? parsed.left_menu
+              : DEFAULT_HEADER_CONFIG.left_menu,
+            right_menu: Array.isArray(parsed.right_menu)
+              ? parsed.right_menu
+              : DEFAULT_HEADER_CONFIG.right_menu,
           });
         }
       }
@@ -516,6 +581,26 @@ export default function HeaderSettingsPage() {
               </div>
             </div>
           </div>
+
+          {/* Left Header Menu Builder */}
+          <MenuBuilder
+            title="Left Navigation Menu"
+            description="Main links displayed on the left side of the header bar. Supports dropdown submenus and quick selection of categories, policies, brands, blogs, and pages."
+            items={config.left_menu || []}
+            onChange={(next) => setConfig((prev) => ({ ...prev, left_menu: next }))}
+            linkOptions={linkOptions}
+            prefix="lm"
+          />
+
+          {/* Right Header Menu Builder */}
+          <MenuBuilder
+            title="Right Navigation Menu"
+            description="Utility links displayed on the right side of the header bar (e.g. Contact Us, Support, Policies dropdown)."
+            items={config.right_menu || []}
+            onChange={(next) => setConfig((prev) => ({ ...prev, right_menu: next }))}
+            linkOptions={linkOptions}
+            prefix="rm"
+          />
         </div>
 
         {/* Right Col: Info & Live Preview */}
@@ -600,6 +685,30 @@ export default function HeaderSettingsPage() {
                   <Heart size={16} />
                   <ShoppingCart size={16} />
                 </div>
+              </div>
+            </div>
+
+            {/* Menu bar live preview */}
+            <div className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-slate-700">
+              <div className="flex flex-wrap items-center gap-3">
+                {(config.left_menu || []).filter((i) => i.enabled !== false).map((item) => (
+                  <span key={item.id} className="inline-flex items-center gap-0.5">
+                    {item.label || 'Untitled'}
+                    {Array.isArray(item.children) && item.children.some((c) => c.enabled !== false) && (
+                      <ChevronDown size={11} className="text-slate-400" />
+                    )}
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-sky-700">
+                {(config.right_menu || []).filter((i) => i.enabled !== false).map((item) => (
+                  <span key={item.id} className="inline-flex items-center gap-0.5">
+                    {item.label || 'Untitled'}
+                    {Array.isArray(item.children) && item.children.some((c) => c.enabled !== false) && (
+                      <ChevronDown size={11} className="text-sky-400" />
+                    )}
+                  </span>
+                ))}
               </div>
             </div>
           </div>
